@@ -1,8 +1,8 @@
-# Checks every push to main and every PR, builds the Linux web bundles
-# (web-bundle.yml), and builds the macOS app as a workflow artifact. On main,
-# the bundles are published as a prerelease tagged main-<short sha>, and the
-# previous main-* prerelease is deleted, so
-# exactly one main build is on the releases page at a time.
+# Checks every push to main and every PR, and builds the Linux web bundles
+# (web-bundle.yml). On main, it also builds the macOS app as a workflow
+# artifact, and publishes the bundles as a prerelease tagged
+# main-<short sha>. The previous main-* prerelease is deleted, so exactly one
+# main build is on the releases page at a time.
 #
 # Each main build gets its own tag because the Amp Prologue plugin
 # (amp-plugin/prologue), when PROLOGUE_CHANNEL=main, takes the newest release
@@ -90,8 +90,11 @@ jobs:
 
   # Builds the Apple Silicon app and DMG the way release.yml does, but
   # without the updater signing key (no tauri.release.conf.json), so nothing
-  # here can publish an update.
+  # here can publish an update. Main pushes only: the checks job already
+  # compiles and tests the app crate on Linux, so this catches macOS-only
+  # code and bundling breaks before a release, without slowing every PR.
   macos-app:
+    if: github.event_name == 'push'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
