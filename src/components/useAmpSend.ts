@@ -98,13 +98,46 @@ export function useAmpSend(
     };
   }, [enabled, reviewId, version]);
 
+  // A root counts as sent (or sending) by its latest send, until a person
+  // writes in its thread after that send; mirrors `begin_send` in
+  // amp_sends.rs.
   const { sent, sending } = useMemo(() => {
-    const ids = (state: AmpSendRecord["state"]) =>
-      new Set(
-        records.filter((r) => r.state === state).flatMap((r) => r.commentIds),
-      );
-    return { sent: ids("sent"), sending: ids("sending") };
-  }, [records]);
+    const latest = new Map<number, AmpSendRecord>();
+    for (const r of records) {
+      if (r.state === "failed") continue;
+      for (const id of r.commentIds) {
+        const prev = latest.get(id);
+        if (prev === undefined || r.createdAt > prev.createdAt) {
+          latest.set(id, r);
+        }
+      }
+    }
+    const newest = new Map<number, Comment>();
+    for (const c of comments) {
+      const root = c.parentId ?? c.id;
+      const prev = newest.get(root);
+      if (
+        prev === undefined ||
+        c.createdAt > prev.createdAt ||
+        (c.createdAt === prev.createdAt && c.id > prev.id)
+      ) {
+        newest.set(root, c);
+      }
+    }
+    const sent = new Set<number>();
+    const sending = new Set<number>();
+    for (const [id, r] of latest) {
+      const last = newest.get(id);
+      const followedUp =
+        last !== undefined &&
+        (last.author === "reviewer" || last.authorId !== null) &&
+        last.createdAt > r.createdAt;
+      if (!followedUp) {
+        (r.state === "sent" ? sent : sending).add(id);
+      }
+    }
+    return { sent, sending };
+  }, [records, comments]);
 
   const { pendingCount, sendingCount } = useMemo(() => {
     const roots = comments.filter(

@@ -83,17 +83,41 @@ pub fn get_send(conn: &Connection, send_id: &str) -> Result<Option<AmpSend>, Str
 /// sent nor in flight, as `sending`, and return their ids. Picking and
 /// recording happen on one connection under the caller's lock, so two
 /// viewers pressing Send at once cannot both send the same comments.
+///
+/// A thread that was sent is offered again once a person writes in it
+/// after that send: its newest comment is theirs (the app's `reviewer`, or a
+/// portal user with an id), not the agent's reply. Mirrored by `useAmpSend`.
 pub fn begin_send(conn: &Connection, review_id: i64, send_id: &str) -> Result<Vec<i64>, String> {
-    let taken: BTreeSet<i64> = list_sends(conn, review_id)?
-        .into_iter()
-        .filter(|s| s.state != SendState::Failed)
-        .flat_map(|s| s.comment_ids)
-        .collect();
-    let ids: Vec<i64> = list_comments_impl(conn, review_id)?
-        .into_iter()
+    // Root id → when it was last sent (or is being sent).
+    let mut sent_at: BTreeMap<i64, String> = BTreeMap::new();
+    for send in list_sends(conn, review_id)?.into_iter().filter(|s| s.state != SendState::Failed) {
+        for id in send.comment_ids {
+            let at = sent_at.entry(id).or_default();
+            if send.created_at > *at {
+                at.clone_from(&send.created_at);
+            }
+        }
+    }
+    let comments = list_comments_impl(conn, review_id)?;
+    // Root id → its thread's newest comment.
+    let mut newest: BTreeMap<i64, &crate::comment::Comment> = BTreeMap::new();
+    for c in &comments {
+        let root = c.parent_id.unwrap_or(c.id);
+        let slot = newest.entry(root).or_insert(c);
+        if (&c.created_at, c.id) > (&slot.created_at, slot.id) {
+            *slot = c;
+        }
+    }
+    let ids: Vec<i64> = comments
+        .iter()
         .filter(|c| c.parent_id.is_none() && c.state == CommentState::Open)
+        .filter(|c| match sent_at.get(&c.id) {
+            None => true,
+            Some(at) => newest.get(&c.id).is_some_and(|last| {
+                (last.author == "reviewer" || last.author_id.is_some()) && last.created_at > *at
+            }),
+        })
         .map(|c| c.id)
-        .filter(|id| !taken.contains(id))
         .collect();
     if ids.is_empty() {
         return Err(NOTHING_TO_SEND.to_owned());
@@ -231,6 +255,39 @@ mod tests {
         assert!(!fail_send(&conn, "b").unwrap(), "a confirmed send never fails");
         assert_eq!(state(&conn, "b"), SendState::Sent);
         assert_eq!(confirm_send(&conn, "nope").unwrap(), Confirmed::Unknown);
+        assert_eq!(begin_send(&conn, review, "c").unwrap_err(), NOTHING_TO_SEND);
+    }
+
+    /// A sent thread comes back when a person replies after the send, not
+    /// when the agent does.
+    #[test]
+    fn a_follow_up_reply_offers_a_sent_thread_again() {
+        let (_dir, conn, review) = review_with_comments();
+        begin_send(&conn, review, "a").unwrap();
+        confirm_send(&conn, "a").unwrap();
+        conn.execute("UPDATE comments SET created_at = '2025-12-31T00:00:00.000Z'", []).unwrap();
+        conn.execute("UPDATE amp_sends SET created_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        let reply = |parent: i64, author: &str, author_id: Option<&str>, at: &str| {
+            conn.execute(
+                "INSERT INTO comments (review_id, level, commit_sha, body, parent_id, author, author_id, created_at)
+                 VALUES (1, 'review', 'sha', 'reply', ?1, ?2, ?3, ?4)",
+                rusqlite::params![parent, author, author_id, at],
+            )
+            .unwrap();
+        };
+
+        // The agent answers C1 and C4: nothing new for it.
+        reply(1, "agent", None, "2026-01-01T00:01:00.000Z");
+        reply(4, "agent", None, "2026-01-01T00:01:00.000Z");
+        assert_eq!(begin_send(&conn, review, "b").unwrap_err(), NOTHING_TO_SEND);
+
+        // The reviewer follows up on C4, and a portal user on C1 — but the
+        // agent has already answered C1 again.
+        reply(4, "reviewer", None, "2026-01-01T00:02:00.000Z");
+        reply(1, "Sam", Some("user_1"), "2026-01-01T00:02:00.000Z");
+        reply(1, "agent", None, "2026-01-01T00:03:00.000Z");
+        assert_eq!(begin_send(&conn, review, "b").unwrap(), vec![4]);
+        // Once resent, C4 waits for the next follow-up.
         assert_eq!(begin_send(&conn, review, "c").unwrap_err(), NOTHING_TO_SEND);
     }
 
