@@ -8,7 +8,9 @@
 //! Engine choice: the Mac app rides the user's Claude Code subscription
 //! when `claude` is installed; Amp takes over when `claude` is missing, and
 //! is preferred inside an Amp orb (`AMP_ORB` set), where the Amp CLI is
-//! always present and already signed in.
+//! always present and already signed in. A server started by the Prologue
+//! Amp plugin skips both CLIs and hands the prompt to the plugin, which
+//! works in multiplayer threads too (see "Amp plugin engine" below).
 //!
 //! Claude flags verified against claude CLI 2.1.217: `--bare` is
 //! deliberately NOT used — it never reads OAuth/Keychain credentials, and
@@ -46,6 +48,9 @@ pub const MISSING_CLI_ERROR: &str = "No guide engine was found — install Claud
      `claude` CLI) or the Amp CLI (`amp`) to generate guides.";
 const CANCELLED_ERROR: &str = "Guide generation was cancelled.";
 const BUSY_ERROR: &str = "A guide is already being generated.";
+const MULTIPLAYER_ERROR: &str = "Amp won't start the guide's thread from a multiplayer \
+     thread. Update the Prologue Amp plugin (Prologue offers the update in a banner) and \
+     guides will work here.";
 
 /// Which CLI writes the guide.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -653,6 +658,11 @@ fn run_amp(
             timeout,
         )?;
         if !out.status.success() {
+            // Amp refuses `amp -x` from a multiplayer thread; the plugin's
+            // engine (PLUGIN_GUIDE_DIR_ENV) creates no thread, so it works.
+            if out.stderr.contains("multiplayer thread") {
+                return Err(MULTIPLAYER_ERROR.to_owned());
+            }
             return Err(exit_error(EngineKind::Amp, out.status, &out.stderr));
         }
         let reply = parse_amp_stream(&out.stdout)?;
@@ -672,6 +682,139 @@ fn run_amp(
         "Amp did not return a usable guide (tried twice): {}.",
         rejected.unwrap_or_default()
     ))
+}
+
+// ---------------------------------------------------------------------------
+// Amp plugin engine
+// ---------------------------------------------------------------------------
+
+/// Set by the Prologue Amp plugin on the web server it starts in an orb: a
+/// directory the plugin watches for guide requests. The plugin answers with
+/// `amp.ai.generate` through its own thread, so no new thread is created —
+/// `amp -x` creates one, which a multiplayer thread may not do.
+const PLUGIN_GUIDE_DIR_ENV: &str = "PROLOGUE_AMP_GUIDE_DIR";
+/// How long the plugin has to claim a request (rename it to
+/// `<id>.claimed.json`) before the guide fails instead of waiting out the
+/// whole timeout for a plugin that is not listening.
+const PLUGIN_CLAIM_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn plugin_guide_dir() -> Option<PathBuf> {
+    std::env::var_os(PLUGIN_GUIDE_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `<id>.response.json`, written by the plugin: the schema-shaped object
+/// and the model, or the error `amp.ai.generate` threw.
+#[derive(Deserialize)]
+struct PluginReply {
+    structured: Option<serde_json::Value>,
+    model: Option<String>,
+    error: Option<String>,
+}
+
+/// Hand `request` to the plugin as `<id>.request.json` in `dir` and wait
+/// for `<id>.response.json`. Both sides write a temp file and rename it, so
+/// neither reads half a file.
+fn run_amp_plugin(
+    dir: &Path,
+    request: &GuideRequest,
+    job: &GuideJob,
+    timeout: Duration,
+    claim_timeout: Duration,
+) -> Result<GuideResponse, String> {
+    let schema: serde_json::Value =
+        serde_json::from_str(&cli_schema(request.schema)?).map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let id = format!("{}-{nanos}", std::process::id());
+    let path = |suffix: &str| dir.join(format!("{id}.{suffix}"));
+    let (request_path, claimed_path, response_path) = (
+        path("request.json"),
+        path("claimed.json"),
+        path("response.json"),
+    );
+
+    let body = serde_json::json!({
+        "prompt": request.prompt,
+        "schema": schema,
+        "model": AMP_GUIDE_MODEL,
+        "effort": GUIDE_EFFORT,
+    });
+    let tmp = path("tmp");
+    std::fs::write(&tmp, body.to_string())
+        .and_then(|()| std::fs::rename(&tmp, &request_path))
+        .map_err(|e| format!("Could not hand the guide to the Prologue Amp plugin: {e}"))?;
+
+    let started = Instant::now();
+    let outcome = loop {
+        if let Ok(text) = std::fs::read_to_string(&response_path) {
+            break Ok(text);
+        }
+        if job.cancelled.load(Ordering::Relaxed) {
+            break Err(CANCELLED_ERROR.to_owned());
+        }
+        let waited = started.elapsed();
+        if waited >= timeout {
+            break Err(format!(
+                "Guide generation timed out after {} seconds.",
+                timeout.as_secs()
+            ));
+        }
+        if waited >= claim_timeout && request_path.exists() {
+            break Err(
+                "The Prologue Amp plugin did not pick up the guide request. Reload \
+                       plugins in the Amp thread, then try again."
+                    .to_owned(),
+            );
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    // Removing the claim also tells a plugin still generating that nobody
+    // is waiting, so it writes no response.
+    for leftover in [&request_path, &claimed_path, &response_path] {
+        let _ = std::fs::remove_file(leftover);
+    }
+
+    let reply: PluginReply = serde_json::from_str(&outcome?)
+        .map_err(|e| format!("Unexpected reply from the Prologue Amp plugin: {e}"))?;
+    if let Some(error) = reply.error {
+        return Err(format!(
+            "Amp could not generate the guide: {}",
+            excerpt(&error, 300)
+        ));
+    }
+    let structured = reply
+        .structured
+        .ok_or_else(|| "The Prologue Amp plugin returned no guide.".to_owned())?;
+    serde_json::from_value::<SchemaOutput>(structured.clone())
+        .map_err(|e| format!("Amp's guide did not match the guide schema ({e})."))?;
+    Ok(GuideResponse {
+        structured,
+        model: reply.model.unwrap_or_else(|| AMP_GUIDE_MODEL.to_owned()),
+        cost_usd: None,
+    })
+}
+
+/// [`GuideEngine`] over the Prologue Amp plugin.
+struct PluginGuideEngine<'a> {
+    dir: PathBuf,
+    job: &'a GuideJob,
+    timeout: Duration,
+}
+
+impl GuideEngine for PluginGuideEngine<'_> {
+    fn generate(&self, request: &GuideRequest) -> Result<GuideResponse, String> {
+        run_amp_plugin(
+            &self.dir,
+            request,
+            self.job,
+            self.timeout,
+            PLUGIN_CLAIM_TIMEOUT,
+        )
+    }
 }
 
 /// [`GuideEngine`] over the chosen CLI.
@@ -769,7 +912,22 @@ fn generate_blocking(
         let conn = db.lock()?;
         ensure_review_active(&conn, review_id)?;
     }
-    let (kind, path) = resolve_engine().ok_or_else(|| MISSING_CLI_ERROR.to_owned())?;
+    let engine: Box<dyn GuideEngine + '_> = match plugin_guide_dir() {
+        Some(dir) => Box::new(PluginGuideEngine {
+            dir,
+            job,
+            timeout: GUIDE_TIMEOUT,
+        }),
+        None => {
+            let (kind, path) = resolve_engine().ok_or_else(|| MISSING_CLI_ERROR.to_owned())?;
+            Box::new(CliGuideEngine {
+                kind,
+                path,
+                job,
+                timeout: GUIDE_TIMEOUT,
+            })
+        }
+    };
 
     let repo = open_git_repo(&repo_path)?;
     let spec = DiffSpec {
@@ -785,12 +943,6 @@ fn generate_blocking(
     }
     let inputs = guide::guide_file_inputs(&repo_diff, &summary)?;
     let prompt = guide::build_prompt(&inputs);
-    let engine = CliGuideEngine {
-        kind,
-        path,
-        job,
-        timeout: GUIDE_TIMEOUT,
-    };
     let response = engine.generate(&GuideRequest {
         prompt: prompt.text,
         schema: guide::OUTPUT_SCHEMA,
@@ -876,6 +1028,13 @@ pub struct GuideCliStatus {
 /// Cheap once installed (a cached-path check); a miss re-probes, including
 /// the login-shell lookup, so hosts call it from a blocking thread.
 pub fn guide_cli_status() -> GuideCliStatus {
+    if let Some(dir) = plugin_guide_dir() {
+        return GuideCliStatus {
+            available: true,
+            path: Some(dir.display().to_string()),
+            engine: Some(EngineKind::Amp),
+        };
+    }
     let engine = resolve_engine();
     GuideCliStatus {
         available: engine.is_some(),
@@ -1372,6 +1531,20 @@ mod tests {
     }
 
     #[test]
+    fn run_amp_explains_the_multiplayer_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        // Amp's wording, as the CLI printed it in a multiplayer thread.
+        let stub = stub_amp(
+            dir.path(),
+            "echo 'Error: A multiplayer thread can only start new threads that are multiplayer \
+             too, for every participant including the thread owner.' >&2\nexit 1",
+        );
+        let job = GuideJob::default();
+        let err = run_amp(&stub, &request(), &job, GUIDE_TIMEOUT).unwrap_err();
+        assert_eq!(err, MULTIPLAYER_ERROR);
+    }
+
+    #[test]
     fn run_amp_times_out_and_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
         let stub = stub_amp(dir.path(), "sleep 30");
@@ -1394,6 +1567,112 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, EngineKind::Amp.missing_error());
+    }
+
+    /// A fake Prologue Amp plugin: claims the first request in `dir` the
+    /// way the plugin does, hands it to the test, and writes `reply`.
+    fn fake_plugin(dir: &Path, reply: &'static str) -> std::thread::JoinHandle<serde_json::Value> {
+        let dir = dir.to_owned();
+        std::thread::spawn(move || loop {
+            let request = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .find_map(|entry| {
+                    let name = entry.file_name().into_string().unwrap();
+                    name.strip_suffix(".request.json").map(str::to_owned)
+                });
+            if let Some(id) = request {
+                let claimed = dir.join(format!("{id}.claimed.json"));
+                std::fs::rename(dir.join(format!("{id}.request.json")), &claimed).unwrap();
+                let body = std::fs::read_to_string(&claimed).unwrap();
+                let tmp = dir.join(format!("{id}.reply.tmp"));
+                std::fs::write(&tmp, reply).unwrap();
+                std::fs::rename(&tmp, dir.join(format!("{id}.response.json"))).unwrap();
+                return serde_json::from_str(&body).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })
+    }
+
+    #[test]
+    fn run_amp_plugin_hands_off_the_request_and_returns_the_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = fake_plugin(
+            dir.path(),
+            r#"{"structured":{"sections":[{"title":"Core","summary":"s","files":["a.rs"]}]},"model":"anthropic/claude-sonnet-5-5"}"#,
+        );
+        let job = GuideJob::default();
+        let response = run_amp_plugin(
+            dir.path(),
+            &request(),
+            &job,
+            GUIDE_TIMEOUT,
+            PLUGIN_CLAIM_TIMEOUT,
+        )
+        .unwrap();
+        assert_eq!(response.structured["sections"][0]["files"], json!(["a.rs"]));
+        assert_eq!(response.model, AMP_GUIDE_MODEL);
+
+        let sent = plugin.join().unwrap();
+        assert_eq!(sent["prompt"], "hello");
+        assert_eq!(
+            (&sent["model"], &sent["effort"]),
+            (&json!(AMP_GUIDE_MODEL), &json!("low"))
+        );
+        // The plugin maps `properties` to amp.ai's fields; `$schema` is gone.
+        assert_eq!(sent["schema"]["properties"]["sections"]["type"], "array");
+        assert!(sent["schema"].get("$schema").is_none());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "files left behind"
+        );
+    }
+
+    #[test]
+    fn run_amp_plugin_reports_plugin_errors_and_off_schema_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = GuideJob::default();
+        fake_plugin(dir.path(), r#"{"error":"Model overloaded"}"#);
+        let err = run_amp_plugin(
+            dir.path(),
+            &request(),
+            &job,
+            GUIDE_TIMEOUT,
+            PLUGIN_CLAIM_TIMEOUT,
+        )
+        .unwrap_err();
+        assert_eq!(err, "Amp could not generate the guide: Model overloaded");
+
+        fake_plugin(dir.path(), r#"{"structured":{"sections":"none"}}"#);
+        let err = run_amp_plugin(
+            dir.path(),
+            &request(),
+            &job,
+            GUIDE_TIMEOUT,
+            PLUGIN_CLAIM_TIMEOUT,
+        )
+        .unwrap_err();
+        assert!(err.contains("did not match the guide schema"), "{err}");
+    }
+
+    #[test]
+    fn run_amp_plugin_fails_fast_when_no_plugin_claims_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = GuideJob::default();
+        let started = Instant::now();
+        let err = run_amp_plugin(
+            dir.path(),
+            &request(),
+            &job,
+            GUIDE_TIMEOUT,
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(err.contains("did not pick up the guide request"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // A plugin that starts later finds no stale request to answer.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

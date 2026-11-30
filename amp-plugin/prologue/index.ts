@@ -1,4 +1,7 @@
 import type {
+	AgentReasoningEffort,
+	PluginAIFieldSchema,
+	PluginAIModel,
 	PluginAPI,
 	PluginThread,
 	PluginUI,
@@ -7,7 +10,7 @@ import type {
 } from '@ampcode/plugin'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, watch } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -25,7 +28,7 @@ const START_COMMAND = 'start-review'
  * running plugin's version with the one its release was built from and offers an update.
  * CI fails a change under amp-plugin/prologue that leaves it unchanged.
  */
-const PLUGIN_VERSION = 5
+const PLUGIN_VERSION = 6
 /**
  * Release tags the plugin installs: v* releases, plus the rolling main-<sha> builds of every
  * push to main when PROLOGUE_CHANNEL=main.
@@ -116,6 +119,8 @@ export default async function (amp: PluginAPI) {
 
 	const cacheDir = amp.system.cacheDirectory
 	const settingsPath = join(cacheDir, 'settings.json')
+	/** Where prologue-server leaves review guide requests for this plugin to answer. */
+	const guideDir = join(cacheDir, 'guide-requests')
 	const workspaceRoot = amp.system.workspaceRoot ? amp.helpers.filePathFromURI(amp.system.workspaceRoot) : process.cwd()
 
 	/** A short activity log in the cache directory, for diagnosing what happened after a click. */
@@ -622,6 +627,7 @@ export default async function (amp: PluginAPI) {
 			ownerId ? `export PROLOGUE_OWNER_ID=${shellQuote(ownerId)}` : 'unset PROLOGUE_OWNER_ID',
 			ownerEmail ? `export PROLOGUE_OWNER_EMAIL=${shellQuote(ownerEmail)}` : 'unset PROLOGUE_OWNER_EMAIL',
 			`export PROLOGUE_PLUGIN_VERSION=${PLUGIN_VERSION}`,
+			`export PROLOGUE_AMP_GUIDE_DIR=${shellQuote(guideDir)}`,
 			// Loopback only: the server has no authentication of its own, and the portal reaches it there.
 			`exec ${shellQuote(bundle.server)} --host 127.0.0.1 --dist ${shellQuote(bundle.dist)}`,
 			'',
@@ -1017,6 +1023,65 @@ export default async function (amp: PluginAPI) {
 			amp.logger.log(`Prologue webhook unavailable; Send to Amp is disabled: ${error}`)
 			return undefined
 		})
+
+	// ── Review guides ──
+	// prologue-server writes <id>.request.json to guideDir and waits for <id>.response.json. The
+	// model call goes through amp.ai on this thread: the server's fallback, `amp -x`, creates a new
+	// thread, which Amp refuses from a multiplayer thread. Claiming renames the request, so each is
+	// answered once, and the server fails fast when nothing claims it.
+	const guideThread = process.env.AMP_THREAD_ID as ThreadID | undefined
+
+	async function answerGuide(id: string): Promise<void> {
+		const claimed = join(guideDir, `${id}.claimed.json`)
+		try {
+			await rename(join(guideDir, `${id}.request.json`), claimed)
+		} catch {
+			return // Already claimed, or the server gave up on it.
+		}
+		let reply: object
+		try {
+			const request = JSON.parse(await readFile(claimed, 'utf8')) as {
+				prompt: string
+				schema: { properties: Record<string, PluginAIFieldSchema> }
+				model: PluginAIModel
+				effort: AgentReasoningEffort
+			}
+			const structured = await amp.ai.generate({
+				threadID: guideThread,
+				model: request.model,
+				reasoningEffort: request.effort,
+				prompt: request.prompt,
+				schema: { name: 'review_guide', fields: request.schema.properties },
+			})
+			reply = { structured, model: request.model }
+			log(`guide ${id}: generated`)
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error)
+			reply = { error: message }
+			log(`guide ${id}: failed: ${message}`)
+		}
+		// The server removes the claim when it stops waiting (cancel or timeout).
+		if (!existsSync(claimed)) return
+		const tmp = join(guideDir, `${id}.reply.tmp`)
+		await writeFile(tmp, JSON.stringify(reply))
+		await rename(tmp, join(guideDir, `${id}.response.json`))
+	}
+
+	async function scanGuideRequests(): Promise<void> {
+		for (const name of await readdir(guideDir).catch(() => [])) {
+			const id = /^([\w-]+)\.request\.json$/.exec(name)?.[1]
+			if (id) void answerGuide(id).catch((error) => log(`guide ${id}: ${error}`))
+		}
+	}
+
+	try {
+		await mkdir(guideDir, { recursive: true, mode: 0o700 })
+		const watcher = watch(guideDir, () => void scanGuideRequests())
+		amp.onDispose(() => watcher.close())
+		void scanGuideRequests()
+	} catch (error) {
+		log(`can’t watch ${guideDir}, so review guides will fail: ${error}`)
+	}
 
 	amp.on('agent.end', async (event, ctx) => {
 		if (pending.has(event.thread.id)) await refreshPending(ctx.thread)

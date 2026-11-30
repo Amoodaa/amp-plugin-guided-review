@@ -139,6 +139,11 @@ POSTs `{"sendId", "threadID", "commentIds": ["C12", …], "count", "repo",
 <sendId>`; unconfirmed sends revert after 60 seconds so they can be sent
 again.
 
+The Amp plugin also sets `PROLOGUE_AMP_GUIDE_DIR`: the server then leaves
+each review guide request there for the plugin, which answers it with
+`amp.ai` on its own thread instead of starting an `amp -x` thread, which Amp
+refuses in multiplayer threads.
+
 ## Development
 
 - `npm run build` — type-check and production frontend build. The script
