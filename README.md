@@ -161,10 +161,11 @@ Server-Sent Events at `/api/events`; the client reconnects with backoff
 when the stream drops and refreshes on reconnect, since events may have
 been missed meanwhile.
 
-**Releases:** every push to main publishes a `main-<sha>` prerelease, and
-every `v*` tag gets both Linux web bundles attached by
-`.github/workflows/release-web.yml`. Both release types include a `.sha256`
-for each bundle.
+**Releases:** every push to main publishes a `main-<sha>` prerelease.
+`scripts/release.sh <version>` bumps the version and pushes a `v*` tag, and
+`.github/workflows/release.yml` publishes that release with both Linux web
+bundles and the signed Mac app, after you approve its `release` environment
+run. Both release types include a `.sha256` for each web bundle.
 
 ## macOS app
 

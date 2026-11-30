@@ -3,7 +3,7 @@
 # prologue-server, the prologue CLI, and dist/ at its top level;
 # prologue-server serves the dist/ next to its binary by default.
 #
-# Called by ci.yml (every main push and PR) and release-web.yml (v* tags);
+# Called by ci.yml (every main push and PR) and release.yml (v* tags);
 # the callers decide where the bundle is published.
 name: Web bundle (Linux)
 

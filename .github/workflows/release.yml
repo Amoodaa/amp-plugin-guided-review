@@ -1,0 +1,160 @@
+# Release: on a v* tag (pushed by scripts/release.sh), build the x86_64 and
+# aarch64 Linux web bundles (web-bundle.yml) and, for plain vX.Y.Z tags, the
+# signed macOS app with its updater manifest, then publish them all to that
+# tag's GitHub release in one job.
+#
+# Shipped Mac apps poll releases/latest/download/latest.json, so the release
+# is marked "latest" only after every asset is uploaded. Prerelease tags
+# (vX.Y.Z-anything) get only the web bundles and are never "latest".
+#
+# The macOS job uses the `release` environment, which holds
+# TAURI_SIGNING_PRIVATE_KEY, accepts only v* tags, and waits for approval.
+# To rebuild an existing tag, run this workflow with that tag selected under
+# "Use workflow from".
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/web-bundle.yml
+
+  macos:
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: macos-latest
+    environment: release
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version and release notes
+        run: |
+          version="${TAG#v}"
+          conf="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          if [[ "$conf" != "$version" ]]; then
+            echo "::error::$TAG, but tauri.conf.json says $conf. Tag with scripts/release.sh."
+            exit 1
+          fi
+          mkdir -p release
+          node -e '
+            const fs = require("fs");
+            const [version, out] = process.argv.slice(1);
+            const entry = JSON.parse(fs.readFileSync("src/release-notes.json", "utf8"))
+              .find((e) => e.version === version);
+            const notes = (entry?.notes ?? "").trim();
+            if (!notes) { console.error(`no release notes for ${version}`); process.exit(1); }
+            fs.writeFileSync(out, notes + "\n");
+          ' "$version" release/notes.md
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: false
+
+      # The release overlay turns on the updater artifacts (.app.tar.gz and
+      # its .sig), signed with the key. Only this step sees it.
+      - name: Build the signed app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npm run tauri build -- --config src-tauri/tauri.release.conf.json
+
+      # The manifest the shipped updater polls. The signature is minisign over
+      # the .app.tar.gz, verified against the pubkey in tauri.conf.json.
+      - name: Collect the assets and write latest.json
+        run: |
+          version="${TAG#v}"
+          bundle=src-tauri/target/release/bundle
+          cp "$bundle/dmg/Prologue_${version}_aarch64.dmg" \
+            "$bundle/macos/Prologue.app.tar.gz" "$bundle/macos/Prologue.app.tar.gz.sig" release/
+          node -e '
+            const fs = require("fs");
+            const [version, out] = process.argv.slice(1);
+            fs.writeFileSync(out, JSON.stringify({
+              version,
+              notes: fs.readFileSync("release/notes.md", "utf8").trim(),
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "darwin-aarch64": {
+                  signature: fs.readFileSync("release/Prologue.app.tar.gz.sig", "utf8"),
+                  url: `https://github.com/skylerkatz/Prologue/releases/download/v${version}/Prologue.app.tar.gz`,
+                },
+              },
+            }, null, 2) + "\n");
+          ' "$version" release/latest.json
+          ls -l release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prologue-macos-release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [bundle, macos]
+    # macos is skipped for prerelease tags; any failure stops publishing.
+    if: >-
+      !cancelled() && needs.bundle.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      MAC: ${{ needs.macos.result == 'success' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: prologue-web-*-linux.tar.gz
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        if: env.MAC == 'true'
+        with:
+          name: prologue-macos-release
+          path: mac
+
+      - name: Publish the release
+        run: |
+          # Require both bundles and include a checksum for each.
+          assets=()
+          for asset in prologue-web-{x86_64,aarch64}-linux.tar.gz; do
+            sha256sum "$asset" > "$asset.sha256"
+            assets+=("$asset" "$asset.sha256")
+          done
+          if [[ "$MAC" == true ]]; then
+            assets+=(mac/*.dmg mac/Prologue.app.tar.gz mac/Prologue.app.tar.gz.sig mac/latest.json)
+            notes=(--notes-file mac/notes.md)
+            latest=(--latest)
+          else
+            notes=(--notes "Linux web-mode bundle (prologue-server, prologue CLI, frontend).")
+            latest=(--latest=false)
+            [[ "$TAG" == *-* ]] && latest+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --title "Prologue $TAG" "${notes[@]}" "${latest[@]}"
+          else
+            # gh uploads the assets before publishing, so latest.json never
+            # points at a release that lacks its archive.
+            gh release create "$TAG" --verify-tag --title "Prologue $TAG" \
+              "${notes[@]}" "${latest[@]}" "${assets[@]}"
+          fi

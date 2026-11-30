@@ -1,7 +1,8 @@
 # Checks every push to main and every PR, and builds the Linux web bundles
-# (web-bundle.yml). On main, the bundles are published as a prerelease tagged
-# main-<short sha>, and the previous main-* prerelease is deleted, so
-# exactly one main build is on the releases page at a time.
+# (web-bundle.yml). On main, it also builds the macOS app as a workflow
+# artifact, and publishes the bundles as a prerelease tagged
+# main-<short sha>. The previous main-* prerelease is deleted, so exactly one
+# main build is on the releases page at a time.
 #
 # Each main build gets its own tag because the Amp Prologue plugin
 # (amp-plugin/prologue), when PROLOGUE_CHANNEL=main, takes the newest release
@@ -86,6 +87,42 @@ jobs:
 
   bundle:
     uses: ./.github/workflows/web-bundle.yml
+
+  # Builds the Apple Silicon app and DMG the way release.yml does, but
+  # without the updater signing key (no tauri.release.conf.json), so nothing
+  # here can publish an update. Main pushes only: the checks job already
+  # compiles and tests the app crate on Linux, so this catches macOS-only
+  # code and bundling breaks before a release, without slowing every PR.
+  macos-app:
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # beforeBuildCommand builds the frontend and the prologue CLI sidecar.
+      - name: Build Prologue.app and the DMG
+        run: npm run tauri build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prologue-macos-aarch64
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
 
   publish-main:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
