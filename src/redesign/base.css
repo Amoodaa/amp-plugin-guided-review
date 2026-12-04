@@ -1,0 +1,18 @@
+html,
+body {
+  margin: 0;
+  background: #191a1c;
+  color-scheme: dark;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2d2e33;
+  border-radius: 8px;
+  border: 2px solid #191a1c;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
