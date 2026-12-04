@@ -1,0 +1,109 @@
+query ($owner: String!, $name: String!, $number: Int!, $headRef: String!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    url
+    squashMergeAllowed
+    mergeCommitAllowed
+    rebaseMergeAllowed
+    viewerDefaultMergeMethod
+    pullRequest(number: $number) {
+      id
+      number
+      title
+      body
+      url
+      state
+      isDraft
+      createdAt
+      mergedAt
+      closedAt
+      additions
+      deletions
+      changedFiles
+      baseRefName
+      headRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      viewerCanUpdate
+      author { login avatarUrl url }
+      baseRef { compare(headRef: $headRef) { aheadBy behindBy status } }
+      closingIssuesReferences(first: 5) { nodes { number title url state } }
+      reviewRequests(first: 20) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login avatarUrl }
+            ... on Bot { login avatarUrl }
+            ... on Team { name avatarUrl }
+            ... on Mannequin { login avatarUrl }
+          }
+        }
+      }
+      latestReviews(first: 20) { nodes { state submittedAt author { login avatarUrl } } }
+      commits(last: 100) {
+        totalCount
+        nodes {
+          commit {
+            oid
+            abbreviatedOid
+            messageHeadline
+            committedDate
+            authors(first: 4) { nodes { name user { login avatarUrl } } }
+            committer { name user { login } }
+            statusCheckRollup {
+              state
+              contexts(first: 100) {
+                totalCount
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+      timelineItems(last: 100, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT]) {
+        nodes {
+          __typename
+          ... on IssueComment { id url body createdAt author { login avatarUrl } }
+          ... on PullRequestReview { id url body state submittedAt createdAt author { login avatarUrl } commit { oid } }
+          ... on MergedEvent { createdAt actor { login avatarUrl } }
+          ... on ClosedEvent { createdAt actor { login avatarUrl } }
+          ... on ReopenedEvent { createdAt actor { login avatarUrl } }
+          ... on ReadyForReviewEvent { createdAt actor { login avatarUrl } }
+          ... on HeadRefForcePushedEvent { createdAt actor { login avatarUrl } }
+        }
+      }
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          startLine
+          diffSide
+          viewerCanResolve
+          viewerCanUnresolve
+          viewerCanReply
+          comments(first: 50) {
+            nodes {
+              id
+              url
+              body
+              createdAt
+              diffHunk
+              author { login avatarUrl }
+              pullRequestReview { id }
+            }
+          }
+        }
+      }
+    }
+  }
+}
