@@ -28,3 +28,4 @@ dist-ssr
 # Amp orb portal registrations (per-orb, generated)
 .amp/portals/*
 dist-redesign
+guided-review-ui.tar.gz

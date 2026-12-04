@@ -8,7 +8,8 @@
 //   PORT                     Port to listen on (set by the orb service supervisor).
 //   GR_PROLOGUE_SERVER       Path to the prologue-server binary.
 //   GR_DIST                  The web UI build (this file's sibling dist/ by default).
-//   GR_GH_REPO, GR_PR        owner/name and number of the pull request under review. When unset,
+//   GR_GH_REPO, GR_PR        owner/name and number of the pull request under review. GR_PR alone
+//                            looks the PR up in the checkout's GitHub repository; with neither,
 //                            the PR for the checkout's current branch is used, if there is one.
 //   PROLOGUE_REPO            The checkout under review (also read by prologue-server).
 //   PROLOGUE_OWNER_ID        The thread owner's Amp user id (also read by prologue-server).
@@ -95,7 +96,7 @@ async function prTarget() {
 		return target
 	}
 	try {
-		const view = JSON.parse(await gh(['pr', 'view', '--json', 'number,url']))
+		const view = JSON.parse(await gh(['pr', 'view', ...(process.env.GR_PR ? [process.env.GR_PR] : []), '--json', 'number,url']))
 		const [, owner, name] = new URL(view.url).pathname.split('/')
 		target = { owner, name, number: view.number }
 	} catch {
