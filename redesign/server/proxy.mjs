@@ -14,10 +14,14 @@
 //   PROLOGUE_REPO            The checkout under review (also read by prologue-server).
 //   PROLOGUE_OWNER_ID        The thread owner's Amp user id (also read by prologue-server).
 //   GR_GITHUB_DRY_RUN=1      Log GitHub writes (reply, resolve, merge) instead of sending them.
+//   GR_UPSTREAM_FILE         JSON the guided-review plugin keeps current: { pinned, latest,
+//                            updateThread }, the Prologue release this UI was built for, the newest
+//                            one upstream, and the thread updating to it. Read by /api/upstream.
 //   Every other variable, such as PROLOGUE_AMP_WEBHOOK_URL, passes to prologue-server.
 
 import { execFile, spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
 import { dirname, join } from 'node:path'
@@ -284,6 +288,27 @@ async function github(req, res, action) {
 	}
 }
 
+// ── Upstream Prologue releases: the update banner ──
+
+async function upstream(req, res) {
+	const file = process.env.GR_UPSTREAM_FILE
+	const status = file ? JSON.parse(await readFile(file, 'utf8').catch(() => '{}')) : {}
+	if (req.method === 'GET') return send(res, 200, status)
+	if (req.method !== 'POST') return send(res, 405, 'GET or POST')
+	const refusal = writeRefusal(req)
+	if (refusal) return send(res, 403, refusal)
+	const hook = process.env.PROLOGUE_AMP_WEBHOOK_URL
+	if (!hook) return send(res, 503, 'Starting an update needs the guided-review plugin.')
+	// The plugin decides what to do from its own release check; this only asks it to act.
+	const posted = await fetch(hook, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ type: 'update-upstream' }),
+	}).catch((error) => ({ ok: false, status: error.message }))
+	log(`upstream update requested: ${posted.ok ? 'sent' : `failed (${posted.status})`}`)
+	return posted.ok ? send(res, 202, { requested: true }) : send(res, 502, `Couldn't reach Amp (${posted.status}).`)
+}
+
 // ── Everything else: pass through, streaming ──
 
 function passThrough(req, res) {
@@ -305,6 +330,7 @@ function passThrough(req, res) {
 const server = http.createServer((req, res) => {
 	const match = /^\/api\/github\/([a-z]+)(?:\?|$)/.exec(req.url ?? '')
 	if (match) return void github(req, res, match[1])
+	if (/^\/api\/upstream(?:\?|$)/.test(req.url ?? '')) return void upstream(req, res)
 	passThrough(req, res)
 })
 server.keepAliveTimeout = 65_000

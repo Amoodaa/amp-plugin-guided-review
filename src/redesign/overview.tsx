@@ -30,13 +30,13 @@ function snippetPatch(path: string, hunk: string, count = 4): string | null {
 }
 
 const SNIPPET_OPTIONS = {
-  theme: "pierre-dark" as const,
-  themeType: "dark" as const,
+  theme: { dark: "pierre-dark", light: "pierre-light" },
+  themeType: "system" as const,
   diffStyle: "unified" as const,
   disableFileHeader: true,
   hunkSeparators: "simple" as const,
   overflow: "wrap" as const,
-  unsafeCSS: `:host{--diffs-dark-bg:#1f2023;--diffs-font-family:'IBM Plex Mono',ui-monospace,monospace;--diffs-font-size:12.5px}`,
+  unsafeCSS: `:host{--diffs-dark-bg:#1f2023;--diffs-light-bg:#f4f4f6;--diffs-font-family:'IBM Plex Mono',ui-monospace,monospace;--diffs-font-size:12.5px}`,
 };
 
 function GhThreadCard({ thread, onChange }: { thread: GhThread; onChange: (t: GhThread) => void }) {

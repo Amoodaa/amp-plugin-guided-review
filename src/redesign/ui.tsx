@@ -386,7 +386,7 @@ const s = stylex.create({
   chip_warn: { backgroundColor: "rgba(226,185,61,0.12)", color: color.warn },
   chip_add: { backgroundColor: "rgba(76,183,130,0.12)", color: color.add },
   chip_del: { backgroundColor: "rgba(235,87,87,0.12)", color: color.del },
-  chip_accent: { backgroundColor: "rgba(94,106,210,0.16)", color: "#aab2f5" },
+  chip_accent: { backgroundColor: "rgba(94,106,210,0.16)", color: color.accentText },
   chip_merged: { backgroundColor: "rgba(143,126,231,0.15)", color: color.merged },
   spinner: {
     animationDuration: "700ms",
@@ -407,7 +407,7 @@ const md = stylex.create({
   root: { color: color.text, fontSize: 15, lineHeight: 1.65, overflowWrap: "anywhere" },
   compact: { fontSize: 14, lineHeight: 1.6 },
   p: { marginBlock: 0, marginBottom: 12 },
-  a: { color: "#9aa4f2", textDecoration: { default: "none", ":hover": "underline" } },
+  a: { color: color.accentText, textDecoration: { default: "none", ":hover": "underline" } },
   code: {
     backgroundColor: color.code,
     borderColor: color.border,

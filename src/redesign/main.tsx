@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { WorkerPoolContextProvider } from "@pierre/diffs/react";
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import type { Comment, CommentState, FileDiff, Guide, NewCommentInput, ReviewedFile } from "../types";
-import { boot, github, invoke, subscribe, type Boot, type PullRequest } from "./api";
+import { boot, github, invoke, subscribe, upstream, type Boot, type PullRequest, type Upstream } from "./api";
 import { Overview, groupFiles } from "./overview";
 import { Review, type ReviewCtx } from "./review";
 import { DiffTab, GuideTab, scrollToFile } from "./tabs";
@@ -41,6 +41,8 @@ function App({ initial }: { initial: Boot }) {
   const [generating, setGenerating] = useState(false);
   const [sends, setSends] = useState<AmpSendRecord[]>([]);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [release, setRelease] = useState<Upstream>({});
+  const [requesting, setRequesting] = useState(false);
   const scroller = useRef<HTMLElement>(null);
   const reviewId = data.review?.id ?? null;
 
@@ -89,6 +91,31 @@ function App({ initial }: { initial: Boot }) {
       },
     );
   }, [showToast]);
+
+  // A newer Prologue than this UI was built for: offer a thread that updates it, and after one
+  // starts, poll until the plugin records it so the banner links to it.
+  useEffect(() => {
+    let stop = false;
+    const check = () => void upstream.status().then((u) => !stop && setRelease(u));
+    check();
+    const timer = window.setInterval(check, requesting ? 4000 : 5 * 60_000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, [requesting]);
+  useEffect(() => {
+    if (release.updateThread) setRequesting(false);
+  }, [release.updateThread]);
+  const requestUpdate = async () => {
+    setRequesting(true);
+    try {
+      await upstream.requestUpdate();
+    } catch (e) {
+      setRequesting(false);
+      showToast((e as Error).message);
+    }
+  };
 
   useEffect(() => {
     if (pr) localStorage.setItem(prCacheKey, JSON.stringify(pr));
@@ -247,6 +274,25 @@ function App({ initial }: { initial: Boot }) {
             />
           )}
         </header>
+        {release.latest && release.pinned && release.latest !== release.pinned && (
+          <div role="status" {...stylex.props(s.banner)}>
+            <Icon name="sparkle" size={14} style={s.bannerIcon} />
+            <span {...stylex.props(s.bannerText)}>
+              Prologue {release.latest} is out. This review UI is built for {release.pinned}, so it keeps running {release.pinned} until
+              it’s updated.
+            </span>
+            {release.updateThread ? (
+              <a href={`https://ampcode.com/threads/${release.updateThread}`} target="_blank" rel="noreferrer" {...stylex.props(s.bannerLink)}>
+                Update in progress
+              </a>
+            ) : (
+              <Button variant="subtle" disabled={requesting || !ampWebhook} onClick={() => void requestUpdate()}>
+                {requesting ? <Spinner size={12} /> : null}
+                {requesting ? "Starting…" : "Update in a new thread"}
+              </Button>
+            )}
+          </div>
+        )}
         <div {...stylex.props(s.tabbar)}>
           {tabs.map((t, i) => (
             <button key={t} role="tab" aria-selected={tab === t} title={`${i + 1}`} {...stylex.props(s.tab, tab === t && s.tabOn)} onClick={() => setTab(t)}>
@@ -423,6 +469,24 @@ const s = stylex.create({
     whiteSpace: "nowrap",
     textDecoration: "none",
   },
+  banner: {
+    alignItems: "center",
+    backgroundColor: color.raised,
+    borderBottomColor: color.border,
+    borderBottomStyle: "solid",
+    borderBottomWidth: 1,
+    color: color.muted,
+    display: "flex",
+    flexShrink: 0,
+    flexWrap: { default: "nowrap", [PHONE]: "wrap" },
+    fontSize: 13,
+    gap: 10,
+    paddingBlock: 7,
+    paddingInline: { default: 20, [PHONE]: 12 },
+  },
+  bannerIcon: { color: color.accent, flexShrink: 0 },
+  bannerText: { flexGrow: 1, minWidth: 0 },
+  bannerLink: { color: color.accentText, fontWeight: 500, textDecoration: "none", whiteSpace: "nowrap" },
   tabbar: { alignItems: "center", display: "flex", flexShrink: 0, gap: 6, paddingBlock: 10, paddingInline: { default: 16, [PHONE]: 10 } },
   tab: {
     backgroundColor: { default: "transparent", ":hover": color.hover },
@@ -450,7 +514,7 @@ const s = stylex.create({
     borderStyle: "solid",
     borderWidth: 1,
     bottom: 20,
-    boxShadow: "0 10px 30px rgba(0,0,0,.4)",
+    boxShadow: `0 10px 30px ${color.shadow}`,
     color: color.text,
     fontSize: 13,
     left: "50%",
@@ -462,7 +526,7 @@ const s = stylex.create({
   },
   overlay: {
     alignItems: "flex-start",
-    backgroundColor: "rgba(0,0,0,.45)",
+    backgroundColor: color.overlay,
     display: "flex",
     inset: 0,
     justifyContent: "center",
@@ -476,7 +540,7 @@ const s = stylex.create({
     borderRadius: 12,
     borderStyle: "solid",
     borderWidth: 1,
-    boxShadow: "0 20px 60px rgba(0,0,0,.6)",
+    boxShadow: `0 20px 60px ${color.shadow}`,
     boxSizing: "border-box",
     padding: 20,
     width: "min(480px, calc(100vw - 24px))",
@@ -508,7 +572,7 @@ boot().then(
   (initial) =>
     root.render(
       <StrictMode>
-        <WorkerPoolContextProvider poolOptions={{ workerFactory: () => new DiffsWorker() }} highlighterOptions={{ theme: "pierre-dark" }}>
+        <WorkerPoolContextProvider poolOptions={{ workerFactory: () => new DiffsWorker() }} highlighterOptions={{ theme: { dark: "pierre-dark", light: "pierre-light" } }}>
           <App initial={initial} />
         </WorkerPoolContextProvider>
       </StrictMode>,

@@ -201,6 +201,26 @@ async function ghCall<T>(action: string, body?: object): Promise<T> {
   return result as T;
 }
 
+/** The plugin's Prologue release pin against the newest upstream release. */
+export interface Upstream {
+  pinned?: string;
+  latest?: string;
+  /** The thread updating the guided review UI to `latest`, once one was started. */
+  updateThread?: string;
+}
+
+export const upstream = {
+  /** Empty when the proxy or plugin doesn't track releases. */
+  status: () =>
+    fetch("/api/upstream")
+      .then((r) => (r.ok ? (r.json() as Promise<Upstream>) : {}))
+      .catch(() => ({}) as Upstream),
+  requestUpdate: async () => {
+    const response = await fetch("/api/upstream", { method: "POST" });
+    if (!response.ok) throw new Error(String(await response.json().catch(() => `HTTP ${response.status}`)));
+  },
+};
+
 export const github = {
   /** null when the review isn't a pull request; undefined when the proxy isn't there. */
   pr: () =>

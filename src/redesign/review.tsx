@@ -71,7 +71,7 @@ export function oldFromNew(newText: string, diff: FileDiff): string {
   return out.join("\n");
 }
 
-const DIFF_CSS = `:host{--diffs-dark-bg:#1c1d20;--diffs-font-family:'IBM Plex Mono',ui-monospace,monospace;--diffs-font-size:12.5px;--diffs-header-font-family:'Inter Variable',Inter,system-ui,sans-serif}`;
+const DIFF_CSS = `:host{--diffs-dark-bg:#1c1d20;--diffs-light-bg:#ffffff;--diffs-font-family:'IBM Plex Mono',ui-monospace,monospace;--diffs-font-size:12.5px;--diffs-header-font-family:'Inter Variable',Inter,system-ui,sans-serif}`;
 
 // ── Threads on diff lines ──
 
@@ -264,8 +264,8 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
   const touch = useMedia("(hover: none)");
   const options = useMemo(
     () => ({
-      theme: "pierre-dark" as const,
-      themeType: "dark" as const,
+      theme: { dark: "pierre-dark", light: "pierre-light" },
+      themeType: "system" as const,
       diffStyle: ctx.diffStyle,
       lineDiffType: "word-alt" as const,
       hunkSeparators: "line-info" as const,
@@ -419,7 +419,7 @@ const t = stylex.create({
     borderRadius: 8,
     borderStyle: "solid",
     borderWidth: 1,
-    boxShadow: "0 8px 24px rgba(0,0,0,.45)",
+    boxShadow: `0 8px 24px ${color.shadow}`,
     display: "flex",
     flexDirection: "column",
     minWidth: 180,
