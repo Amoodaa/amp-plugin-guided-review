@@ -10,7 +10,7 @@ import type { Comment, CommentState, FileDiff, Guide, NewCommentInput, ReviewedF
 import { boot, github, invoke, subscribe, type Boot, type PullRequest } from "./api";
 import { Overview, groupFiles } from "./overview";
 import { Review, type ReviewCtx } from "./review";
-import { DiffTab, GuideTab, fileAnchor } from "./tabs";
+import { DiffTab, GuideTab, scrollToFile } from "./tabs";
 import { Button, Icon, Spinner, formatCount, useDismiss } from "./ui";
 import { color, font } from "./tokens.stylex.ts";
 
@@ -27,7 +27,15 @@ function App({ initial }: { initial: Boot }) {
   const [comments, setComments] = useState<Comment[]>(initial.data.comments);
   const [reviewed, setReviewedFiles] = useState<ReviewedFile[]>(initial.data.reviewedFiles);
   const [guide, setGuide] = useState<Guide | null>(initial.data.guide);
-  const [pr, setPr] = useState<PullRequest | null | undefined>(undefined);
+  // The last GitHub payload paints the page at once; the live fetch below replaces it.
+  const prCacheKey = `guided-review:pr:${coords.repoPath}:${coords.head}`;
+  const [pr, setPr] = useState<PullRequest | null | undefined>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(prCacheKey) ?? "null") ?? undefined;
+    } catch {
+      return undefined;
+    }
+  });
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get("tab") as Tab) || "overview");
   const [toast, setToast] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -76,11 +84,16 @@ function App({ initial }: { initial: Boot }) {
         if (!p && !new URLSearchParams(location.search).get("tab")) setTab("guide");
       },
       (e: Error) => {
-        setPr(null);
+        setPr((cached) => cached ?? null);
         showToast(`GitHub: ${e.message}`);
       },
     );
   }, [showToast]);
+
+  useEffect(() => {
+    if (pr) localStorage.setItem(prCacheKey, JSON.stringify(pr));
+    else if (pr === null) localStorage.removeItem(prCacheKey);
+  }, [pr, prCacheKey]);
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -191,7 +204,7 @@ function App({ initial }: { initial: Boot }) {
 
   const openFile = (path: string) => {
     setTab("diff");
-    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(fileAnchor("diff", path))?.scrollIntoView({ block: "start" })));
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToFile("diff", path)));
   };
 
   const title = pr?.title ?? coords.head;

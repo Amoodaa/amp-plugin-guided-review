@@ -10,7 +10,26 @@ import { color, font } from "./tokens.stylex.ts";
 export const fileAnchor = (tab: string, path: string) => `${tab}:${path}`;
 
 export function scrollToFile(tab: string, path: string) {
-  document.getElementById(fileAnchor(tab, path))?.scrollIntoView({ block: "start" });
+  scrollPinned(fileAnchor(tab, path));
+}
+
+/**
+ * Jumps to the element instantly and keeps it at the top while the lazy diffs around it render
+ * and change height, until the reader scrolls or about two seconds pass.
+ */
+function scrollPinned(id: string) {
+  const el = document.getElementById(id);
+  const scroller = el?.closest("main");
+  if (!el || !scroller) return;
+  el.scrollIntoView({ block: "start" });
+  const resize = new ResizeObserver(() => el.scrollIntoView({ block: "start" }));
+  for (const child of scroller.children) resize.observe(child);
+  const stop = () => {
+    resize.disconnect();
+    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) scroller.removeEventListener(type, stop);
+  };
+  for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) scroller.addEventListener(type, stop, { passive: true });
+  setTimeout(stop, 2000);
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -41,7 +60,7 @@ function useCurrentSection(count: number, scroller: React.RefObject<HTMLElement 
 function SectionRail({ groups, current, summaries }: { groups: FileGroup[]; current: number; summaries: string[] }) {
   const [open, setOpen] = useState(false);
   const jump = (i: number) => {
-    document.getElementById(`section-${i}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    scrollPinned(`section-${i}`);
     setOpen(false);
   };
   return (
