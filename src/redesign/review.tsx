@@ -4,7 +4,7 @@ import { PatchDiff } from "@pierre/diffs/react";
 import type { DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import type { Comment, CommentState, FileDiff, FileSummary, NewCommentInput } from "../types";
 import { invoke, type Coords } from "./api";
-import { Avatar, Button, Checkbox, Icon, Markdown, splitPath, timeAgo, useDismiss } from "./ui";
+import { Avatar, Button, Checkbox, Icon, Markdown, splitPath, timeAgo, useDismiss, useMedia } from "./ui";
 import { color, font } from "./tokens.stylex.ts";
 
 // ── Shared review state, provided by the App ──
@@ -260,6 +260,8 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
   }, [threads, composer]);
 
   const coords = ctx.coords;
+  const phone = useMedia("(max-width: 760px)");
+  const touch = useMedia("(hover: none)");
   const options = useMemo(
     () => ({
       theme: "pierre-dark" as const,
@@ -267,13 +269,15 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
       diffStyle: ctx.diffStyle,
       lineDiffType: "word-alt" as const,
       hunkSeparators: "line-info" as const,
-      overflow: "wrap" as const,
+      // Wrapped code at phone width is a column of fragments; scroll sideways there instead.
+      overflow: phone ? ("scroll" as const) : ("wrap" as const),
       disableFileHeader: true,
       unsafeCSS: DIFF_CSS,
       enableGutterUtility: true,
       enableLineSelection: true,
       onGutterUtilityClick: (range: SelectedLineRange) => setComposer(range),
-      onLineSelectionEnd: (range: SelectedLineRange | null) => range && range.start !== range.end && setComposer(range),
+      // A tap on a line number comments on that line where there is no hover to show the gutter button.
+      onLineSelectionEnd: (range: SelectedLineRange | null) => range && (touch || range.start !== range.end) && setComposer(range),
       // Expanding unchanged lines needs whole files; the server has the new side, and the old one
       // follows from it and the hunks.
       loadDiffFiles: async (_meta: FileDiffMetadata) => {
@@ -287,7 +291,7 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
         return { oldFile: { name: current.oldPath ?? file.path, contents: oldFromNew(newText, current) }, newFile };
       },
     }),
-    [ctx, coords, file.path, file.status],
+    [ctx, coords, file.path, file.status, phone, touch],
   );
 
   const submitComposer = async (body: string) => {
@@ -318,7 +322,7 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
         )}
         {file.additions > 0 && <span {...stylex.props(t.addNum)}>+{file.additions}</span>}
         {file.deletions > 0 && <span {...stylex.props(t.delNum)}>−{file.deletions}</span>}
-        <Checkbox label="Reviewed" checked={reviewed} onChange={(on) => ctx.setReviewed([file], on)} />
+        <Checkbox label={<span {...stylex.props(t.wideOnly)}>Reviewed</span>} checked={reviewed} onChange={(on) => ctx.setReviewed([file], on)} />
         <div ref={menuRef} {...stylex.props(t.menuWrap)} onClick={(e) => e.stopPropagation()}>
           <Button icon="more" title="File actions" onClick={() => setMenu(!menu)} />
           {menu && (
@@ -372,6 +376,9 @@ export function FileCard({ file, anchor }: { file: FileSummary; anchor: string }
   );
 }
 
+/** Phones, a folded Fold and one Surface Duo screen. */
+const PHONE = "@media (max-width: 760px)";
+
 const t = stylex.create({
   card: {
     backgroundColor: color.card,
@@ -386,9 +393,9 @@ const t = stylex.create({
     alignItems: "center",
     cursor: "pointer",
     display: "flex",
-    gap: 8,
+    gap: { default: 8, [PHONE]: 6 },
     height: 40,
-    paddingInline: 14,
+    paddingInline: { default: 14, [PHONE]: 10 },
     position: "sticky",
     top: 0,
     zIndex: 2,
@@ -396,10 +403,11 @@ const t = stylex.create({
     userSelect: "none",
   },
   faintIcon: { color: color.faint },
-  fileName: { color: color.text, fontSize: 13, fontWeight: 500 },
+  fileName: { color: color.text, fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  wideOnly: { display: { default: null, [PHONE]: "none" } },
   added: { color: color.add },
   deleted: { color: color.del, textDecoration: "line-through" },
-  dir: { color: color.muted, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  dir: { color: color.muted, flexShrink: 100, fontSize: 13, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   grow: { flexGrow: 1 },
   count: { alignItems: "center", color: color.muted, display: "inline-flex", fontSize: 12, gap: 3 },
   addNum: { color: color.add, fontFamily: font.mono, fontSize: 12 },

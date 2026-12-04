@@ -65,7 +65,7 @@ function SectionRail({ groups, current, summaries }: { groups: FileGroup[]; curr
   };
   return (
     <div {...stylex.props(g.rail)} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} data-testid="section-rail">
-      <div {...stylex.props(g.ticks)}>
+      <div {...stylex.props(g.ticks)} onClick={() => setOpen(true)}>
         {groups.map((_, i) => (
           <span key={i} {...stylex.props(g.tick, i === current && g.tickOn)} />
         ))}
@@ -186,9 +186,20 @@ export function DiffTab({ files }: { files: FileSummary[] }) {
   const shown = useMemo(() => files.filter((f) => f.path.toLowerCase().includes(filter.toLowerCase())), [files, filter]);
   const reviewedCount = files.filter((f) => ctx.isReviewed(f)).length;
   const input = useRef<HTMLInputElement>(null);
+  // On narrow screens the tree folds behind a toggle above the diffs and closes once a file is picked.
+  const [treeOpen, setTreeOpen] = useState(false);
   return (
     <div {...stylex.props(g.diffLayout)}>
-      <nav {...stylex.props(g.tree)}>
+      <button {...stylex.props(g.treeToggle)} onClick={() => setTreeOpen(!treeOpen)} aria-expanded={treeOpen}>
+        <Icon name="file" size={14} />
+        Files
+        <span {...stylex.props(g.muted)}>
+          {reviewedCount} / {files.length} reviewed
+        </span>
+        <span {...stylex.props(g.grow)} />
+        <Icon name={treeOpen ? "chevronDown" : "chevronRight"} size={14} />
+      </button>
+      <nav {...stylex.props(g.tree, treeOpen && g.treeShown)}>
         <div {...stylex.props(g.treeHead)}>
           <span>
             {reviewedCount} / {files.length} reviewed
@@ -198,7 +209,12 @@ export function DiffTab({ files }: { files: FileSummary[] }) {
         {shown.map((f) => {
           const { name, dir } = splitPath(f.path);
           return (
-            <button key={f.path} {...stylex.props(g.treeRow, ctx.isReviewed(f) && g.sideFileDone)} onClick={() => scrollToFile("diff", f.path)} title={f.path}>
+            <button key={f.path} {...stylex.props(g.treeRow, ctx.isReviewed(f) && g.sideFileDone)} onClick={() => {
+                setTreeOpen(false);
+                scrollToFile("diff", f.path);
+              }}
+              title={f.path}
+            >
               <span {...stylex.props(g.treeName)}>
                 <span {...stylex.props(g.treeDir)}>{dir}</span>
                 {name}
@@ -218,10 +234,26 @@ export function DiffTab({ files }: { files: FileSummary[] }) {
   );
 }
 
+/** Phones, a folded Fold and one Surface Duo screen. */
+const PHONE = "@media (max-width: 760px)";
+/** iPads in portrait and an unfolded Fold: still one column for the guide, with room to spare. */
+const TABLET = "@media (min-width: 761px) and (max-width: 1100px)";
+const NARROW = "@media (max-width: 1100px)";
+/** A Surface Duo or other dual-screen device spanned across both screens, side by side. */
+const SPANNED = "@media (horizontal-viewport-segments: 2)";
+
 const g = stylex.create({
-  page: { marginInline: "auto", maxWidth: 1600, paddingBottom: 200, paddingInline: 36, paddingTop: 36 },
-  header: { marginBottom: 32 },
-  title: { color: color.text, fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", marginBlock: 0, marginBottom: 10 },
+  // On phones the left padding leaves room for the section rail.
+  page: {
+    marginInline: "auto",
+    maxWidth: { default: 1600, [SPANNED]: "none" },
+    paddingBottom: 200,
+    paddingLeft: { default: 36, [TABLET]: 32, [PHONE]: 24 },
+    paddingRight: { default: 36, [TABLET]: 32, [PHONE]: 12 },
+    paddingTop: { default: 36, [PHONE]: 20 },
+  },
+  header: { marginBottom: { default: 32, [PHONE]: 20 }, maxWidth: { default: null, [SPANNED]: "calc(env(viewport-segment-right 0 0) - 54px)" } },
+  title: { color: color.text, fontSize: { default: 26, [PHONE]: 21 }, fontWeight: 600, letterSpacing: "-0.02em", marginBlock: 0, marginBottom: 10 },
   empty: {
     alignItems: "center",
     backgroundColor: color.card,
@@ -238,15 +270,21 @@ const g = stylex.create({
   accent: { color: color.accent },
   muted: { color: color.muted, fontSize: 13 },
   grow: { flexGrow: 1 },
+  // Summary beside its diffs; stacked above them once the diffs would get too narrow to read.
   section: {
+    columnGap: { default: 28, [SPANNED]: "calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0) + 36px)" },
     display: "grid",
-    gap: 28,
-    gridTemplateColumns: "380px minmax(0, 1fr)",
-    marginBottom: 72,
+    gridTemplateColumns: {
+      default: "380px minmax(0, 1fr)",
+      [NARROW]: "minmax(0, 1fr)",
+      [SPANNED]: "calc(env(viewport-segment-right 0 0) - 54px) minmax(0, 1fr)",
+    },
+    marginBottom: { default: 72, [PHONE]: 48 },
+    rowGap: 16,
     scrollMarginTop: 24,
   },
-  aside: { alignSelf: "start", position: "sticky", top: 24 },
-  sectionTitle: { color: color.text, fontSize: 21, fontWeight: 600, letterSpacing: "-0.01em", lineHeight: 1.3, marginBlock: 0, marginBottom: 8 },
+  aside: { alignSelf: "start", position: { default: "sticky", [NARROW]: "static" }, top: 24 },
+  sectionTitle: { color: color.text, fontSize: { default: 21, [PHONE]: 18 }, fontWeight: 600, letterSpacing: "-0.01em", lineHeight: 1.3, marginBlock: 0, marginBottom: 8 },
   counter: { alignItems: "center", color: color.muted, display: "flex", fontFamily: font.mono, fontSize: 12.5, gap: 18, marginBottom: 24 },
   counterNow: { color: color.text, fontWeight: 500 },
   summary: { marginBottom: 20 },
@@ -292,7 +330,7 @@ const g = stylex.create({
     position: "absolute",
     top: "50%",
     transform: "translateY(-50%)",
-    width: 340,
+    width: "min(340px, calc(100vw - 24px))",
   },
   jumpItem: {
     backgroundColor: { default: "transparent", ":hover": color.hover },
@@ -320,15 +358,49 @@ const g = stylex.create({
     overflow: "hidden",
   },
   diffLayout: {
+    columnGap: { default: 20, [SPANNED]: "calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0) + 40px)" },
     display: "grid",
-    gap: 20,
-    gridTemplateColumns: "300px minmax(0, 1fr)",
+    gridTemplateColumns: {
+      default: "300px minmax(0, 1fr)",
+      [PHONE]: "minmax(0, 1fr)",
+      [TABLET]: "240px minmax(0, 1fr)",
+      [SPANNED]: "calc(env(viewport-segment-right 0 0) - 40px) minmax(0, 1fr)",
+    },
     paddingBottom: 200,
-    paddingInline: 20,
-    paddingTop: 16,
+    paddingInline: { default: 20, [PHONE]: 8 },
+    paddingTop: { default: 16, [PHONE]: 8 },
+    rowGap: 8,
   },
-  tree: { alignSelf: "start", display: "flex", flexDirection: "column", gap: 1, maxHeight: "calc(100vh - 130px)", overflowY: "auto", position: "sticky", top: 16 },
-  treeHead: { color: color.muted, fontSize: 12.5, paddingBottom: 8, paddingInline: 8 },
+  treeToggle: {
+    alignItems: "center",
+    backgroundColor: color.raised,
+    borderColor: color.border,
+    borderRadius: 8,
+    borderStyle: "solid",
+    borderWidth: 1,
+    color: color.text,
+    cursor: "pointer",
+    display: { default: "none", [PHONE]: "flex" },
+    fontFamily: font.sans,
+    fontSize: 13,
+    fontWeight: 500,
+    gap: 8,
+    paddingBlock: 9,
+    paddingInline: 12,
+  },
+  tree: {
+    alignSelf: "start",
+    display: { default: "flex", [PHONE]: "none" },
+    flexDirection: "column",
+    gap: 1,
+    maxHeight: { default: "calc(100vh - 130px)", [PHONE]: "55vh" },
+    minWidth: 0,
+    overflowY: "auto",
+    position: { default: "sticky", [PHONE]: "static" },
+    top: 16,
+  },
+  treeShown: { display: "flex" },
+  treeHead: { color: color.muted, display: { default: "block", [PHONE]: "none" }, fontSize: 12.5, paddingBottom: 8, paddingInline: 8 },
   filter: {
     backgroundColor: color.raised,
     borderColor: color.border,

@@ -222,7 +222,7 @@ function App({ initial }: { initial: Boot }) {
           ) : (
             <span {...stylex.props(s.crumb)}>{pr ? "No issue" : coords.base}</span>
           )}
-          <Icon name="chevronRight" size={12} style={s.faintIcon} />
+          <Icon name="chevronRight" size={12} style={[s.faintIcon, s.wideOnly]} />
           <Icon name={pr?.state === "MERGED" ? "merged" : "pr"} size={15} style={pr?.state === "MERGED" ? s.mergedIcon : s.addIcon} />
           <span {...stylex.props(s.crumbTitle)}>{title}</span>
           <span {...stylex.props(s.add)}>+{formatCount(pr?.additions ?? data.summary.totalAdditions)}</span>
@@ -255,8 +255,8 @@ function App({ initial }: { initial: Boot }) {
           ))}
           <span {...stylex.props(s.grow)} />
           {pr && pr.state !== "MERGED" && pr.state !== "CLOSED" && (
-            <Button variant="primary" icon="merged" onClick={() => setMergeOpen(true)}>
-              Squash & merge
+            <Button variant="primary" icon="merged" title="Squash & merge" onClick={() => setMergeOpen(true)}>
+              <span {...stylex.props(s.wideOnly)}>Squash & merge</span>
             </Button>
           )}
           <Button
@@ -376,6 +376,9 @@ function MergeDialog({
   );
 }
 
+/** Phones, a folded Fold and one Surface Duo screen. */
+const PHONE = "@media (max-width: 760px)";
+
 const s = stylex.create({
   app: {
     backgroundColor: color.bg,
@@ -383,7 +386,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     fontFamily: font.sans,
-    height: "100vh",
+    height: stylex.firstThatWorks("100dvh", "100vh"),
     WebkitFontSmoothing: "antialiased",
   },
   topbar: {
@@ -396,10 +399,11 @@ const s = stylex.create({
     fontSize: 13,
     gap: 8,
     height: 44,
-    paddingLeft: 20,
-    paddingRight: 12,
+    paddingLeft: { default: 20, [PHONE]: 12 },
+    paddingRight: { default: 12, [PHONE]: 6 },
   },
-  crumb: { color: color.muted },
+  crumb: { color: color.muted, display: { default: "inline", [PHONE]: "none" }, flexShrink: 0, whiteSpace: "nowrap" },
+  wideOnly: { display: { default: null, [PHONE]: "none" } },
   link: { textDecoration: "none" },
   crumbTitle: { color: color.text, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   faintIcon: { color: color.faint },
@@ -411,14 +415,15 @@ const s = stylex.create({
   repoRef: {
     alignItems: "center",
     color: { default: color.muted, ":hover": color.text },
-    display: "inline-flex",
+    display: { default: "inline-flex", [PHONE]: "none" },
     fontFamily: font.mono,
     fontSize: 12.5,
     gap: 6,
     marginRight: 6,
+    whiteSpace: "nowrap",
     textDecoration: "none",
   },
-  tabbar: { alignItems: "center", display: "flex", flexShrink: 0, gap: 6, paddingBlock: 10, paddingInline: 16 },
+  tabbar: { alignItems: "center", display: "flex", flexShrink: 0, gap: 6, paddingBlock: 10, paddingInline: { default: 16, [PHONE]: 10 } },
   tab: {
     backgroundColor: { default: "transparent", ":hover": color.hover },
     borderColor: color.border,
@@ -431,7 +436,7 @@ const s = stylex.create({
     fontSize: 13,
     fontWeight: 500,
     height: 30,
-    paddingInline: 12,
+    paddingInline: { default: 12, [PHONE]: 10 },
     transitionDuration: "100ms",
     transitionProperty: "background-color, color",
   },
@@ -461,7 +466,7 @@ const s = stylex.create({
     display: "flex",
     inset: 0,
     justifyContent: "center",
-    paddingTop: "18vh",
+    paddingTop: { default: "18vh", [PHONE]: "8vh" },
     position: "fixed",
     zIndex: 40,
   },
@@ -472,13 +477,14 @@ const s = stylex.create({
     borderStyle: "solid",
     borderWidth: 1,
     boxShadow: "0 20px 60px rgba(0,0,0,.6)",
+    boxSizing: "border-box",
     padding: 20,
-    width: 480,
+    width: "min(480px, calc(100vw - 24px))",
   },
   dialogTitle: { fontSize: 15, fontWeight: 600, marginBottom: 8 },
   dialogText: { color: color.muted, fontSize: 13, lineHeight: 1.55, marginBottom: 16 },
   code: { fontFamily: font.mono, fontSize: 12 },
-  methods: { display: "flex", gap: 6, marginBottom: 16 },
+  methods: { display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16 },
   method: {
     backgroundColor: { default: "transparent", ":hover": color.hover },
     borderColor: color.border,

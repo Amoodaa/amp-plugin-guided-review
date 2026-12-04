@@ -94,8 +94,8 @@ function GhThreadCard({ thread, onChange }: { thread: GhThread; onChange: (t: Gh
       <div {...stylex.props(o.threadHead)}>
         <Icon name="comment" size={15} style={o.mutedIcon} />
         <span {...stylex.props(o.strong)}>{name}</span>
-        <span {...stylex.props(o.muted)}>{dir}</span>
-        {thread.line != null && <span {...stylex.props(o.muted)}>· Line {thread.line}</span>}
+        <span {...stylex.props(o.muted, o.clip)}>{dir}</span>
+        {thread.line != null && <span {...stylex.props(o.muted, o.nowrap)}>· Line {thread.line}</span>}
         {thread.outdated && <Chip tone="warn">Outdated</Chip>}
         {thread.resolved && <Chip tone="add">Resolved</Chip>}
         <span {...stylex.props(o.grow)} />
@@ -445,9 +445,11 @@ export function Overview({
 }) {
   return (
     <div {...stylex.props(o.layout)}>
-      <article {...stylex.props(o.main)}>
+      <header {...stylex.props(o.head)}>
         <h1 {...stylex.props(o.title)}>{pr.title}</h1>
         <PrMeta pr={pr} />
+      </header>
+      <article {...stylex.props(o.main)}>
         <div {...stylex.props(o.description)}>{pr.body ? <Markdown>{pr.body}</Markdown> : <span {...stylex.props(o.muted)}>No description.</span>}</div>
         <Activity pr={pr} setPr={setPr} />
       </article>
@@ -464,20 +466,41 @@ const tones = stylex.create({
   warn: { color: color.warn },
 });
 
+/** Phones, a folded Fold and one Surface Duo screen. */
+const PHONE = "@media (max-width: 760px)";
+/** iPads in portrait and an unfolded Fold. */
+const TABLET = "@media (min-width: 761px) and (max-width: 1100px)";
+/** A Surface Duo or other dual-screen device spanned across both screens, side by side. */
+const SPANNED = "@media (horizontal-viewport-segments: 2)";
+
 const o = stylex.create({
+  // Title and description on the left, sidebar on the right; on phones the sidebar sits under the title.
   layout: {
+    columnGap: {
+      default: 56,
+      [TABLET]: 32,
+      [SPANNED]: "calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0) + 36px)",
+    },
     display: "grid",
-    gap: 56,
-    gridTemplateColumns: "minmax(0, 1fr) 420px",
+    gridTemplateAreas: { default: '"head side" "body side"', [PHONE]: '"head" "side" "body"' },
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr) 420px",
+      [TABLET]: "minmax(0, 1fr) 260px",
+      [PHONE]: "minmax(0, 1fr)",
+      [SPANNED]: "calc(env(viewport-segment-right 0 0) - 54px) minmax(0, 1fr)",
+    },
+    gridTemplateRows: { default: "auto 1fr", [PHONE]: "auto" },
     marginInline: "auto",
-    maxWidth: 1440,
+    maxWidth: { default: 1440, [SPANNED]: "none" },
     paddingBottom: 120,
-    paddingInline: 64,
-    paddingTop: 36,
+    paddingInline: { default: 64, [TABLET]: 32, [PHONE]: 16, [SPANNED]: 36 },
+    paddingTop: { default: 36, [PHONE]: 20 },
+    rowGap: { default: 0, [PHONE]: 20 },
   },
-  main: { minWidth: 0 },
-  title: { color: color.text, fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.25, marginBlock: 0, marginBottom: 10 },
-  meta: { alignItems: "center", color: color.muted, display: "flex", fontSize: 13, gap: 6, marginBottom: 20 },
+  head: { gridArea: "head", minWidth: 0 },
+  main: { gridArea: "body", minWidth: 0 },
+  title: { color: color.text, fontSize: { default: 26, [PHONE]: 21 }, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.25, marginBlock: 0, marginBottom: 10 },
+  meta: { alignItems: "center", color: color.muted, display: "flex", flexWrap: "wrap", fontSize: 13, gap: 6, marginBottom: 20 },
   ref: { color: color.muted, fontFamily: font.mono, fontSize: 12.5 },
   description: { marginBottom: 32 },
   sectionTitle: { color: color.muted, fontSize: 14, fontWeight: 500, marginBlock: 0, marginBottom: 14 },
@@ -504,7 +527,7 @@ const o = stylex.create({
     overflow: "clip",
   },
   reviewHead: { alignItems: "center", cursor: "pointer", display: "flex", gap: 8, paddingBlock: 12, paddingInline: 14 },
-  reviewBody: { paddingBottom: 6, paddingInline: 42 },
+  reviewBody: { paddingBottom: 6, paddingInline: { default: 42, [PHONE]: 14 } },
   threads: { display: "flex", flexDirection: "column", gap: 8, paddingBottom: 8, paddingInline: 6 },
   thread: {
     backgroundColor: color.raised,
@@ -514,7 +537,9 @@ const o = stylex.create({
     borderWidth: 1,
     overflow: "clip",
   },
-  threadHead: { alignItems: "center", display: "flex", gap: 6, paddingBlock: 6, paddingLeft: 12, paddingRight: 6 },
+  threadHead: { alignItems: "center", display: "flex", flexWrap: { default: "nowrap", [PHONE]: "wrap" }, gap: 6, paddingBlock: 6, paddingLeft: 12, paddingRight: 6 },
+  clip: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  nowrap: { whiteSpace: "nowrap" },
   snippet: { borderRadius: 6, marginBottom: 6, marginInline: 12, overflow: "clip" },
   ghComment: { paddingBlock: 8, paddingInline: 12 },
   row: { alignItems: "center", display: "flex", gap: 8, marginBottom: 4 },
@@ -539,7 +564,20 @@ const o = stylex.create({
     outline: "none",
     "::placeholder": { color: color.faint },
   },
-  sidebar: { alignSelf: "start", display: "flex", flexDirection: "column", gap: 28, position: "sticky", top: 36 },
+  sidebar: {
+    alignSelf: "start",
+    borderBottomColor: color.border,
+    borderBottomStyle: "solid",
+    borderBottomWidth: { default: 0, [PHONE]: 1 },
+    display: "flex",
+    flexDirection: "column",
+    gap: { default: 28, [PHONE]: 18 },
+    gridArea: "side",
+    minWidth: 0,
+    paddingBottom: { default: 0, [PHONE]: 20 },
+    position: { default: "sticky", [PHONE]: "static" },
+    top: 36,
+  },
   sideGroup: { display: "flex", flexDirection: "column", gap: 8 },
   sideTitle: { alignItems: "center", color: color.muted, display: "flex", fontSize: 13.5, justifyContent: "space-between", marginBottom: 4 },
   sideValue: { alignItems: "center", color: color.text, display: "flex", fontSize: 13.5, fontWeight: 500, gap: 10 },
